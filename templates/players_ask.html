@@ -18,7 +18,7 @@
 
   {% if answer %}
     <div class="card ai-answer" style="max-width:520px; margin-top:16px;">
-      <p class="muted" style="margin-bottom:10px;">על {{ matched_name }}:</p>
+      <p class="muted" style="margin-bottom:10px;">{{ 'על ' ~ matched_name ~ ':' if matched_name else 'תשובה:' }}</p>
       <p style="white-space:pre-wrap; line-height:1.6; margin:0;">{{ answer }}</p>
     </div>
   {% endif %}

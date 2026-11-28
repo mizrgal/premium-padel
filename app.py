@@ -28,7 +28,7 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 app.config["MAX_CONTENT_LENGTH"] = 85 * 1024 * 1024  # request cap - big enough for אופיר videos
 # (avatars/pair photos still self-limit to AVATAR_MAX_BYTES well under this)
 
-APP_VERSION = "1.24.0"  # bump on every change so it's visible which deploy is live
+APP_VERSION = "1.24.1"  # bump on every change so it's visible which deploy is live
 app.jinja_env.globals["APP_VERSION"] = APP_VERSION
 
 SUPABASE_URL   = os.environ.get("SUPABASE_URL", "")
@@ -1795,13 +1795,50 @@ def build_player_stats_text(uid):
     return "\n".join(lines)
 
 
+def build_league_overview_text():
+    """A leaderboard-style snapshot of the whole community - used as grounding context for
+    a general question that doesn't name one specific player (e.g. "who would you want as
+    a partner?"). Reuses the exact same builders the home page itself shows, just with a
+    wider top_n, so nothing here is invented either."""
+    leaderboard = build_leaderboard(min_games=3, top_n=15)
+    hot = build_hot_streaks(top_n=5)
+    longest = build_longest_streaks(top_n=5)
+    rivalries = build_rivalries(top_n=5)
+
+    lines = ["טבלת הדירוג (שחקנים עם 3+ משחקים, לפי אחוז הצלחה):"]
+    lines += [
+        f"- {r['user']['username']}: {r['wins']}/{r['played']} ניצחונות ({round(r['win_pct'])}%), "
+        f"אליפויות: {r['championships']}"
+        for r in leaderboard
+    ] or ["- אין עדיין מספיק נתונים"]
+
+    lines.append("רצפי ניצחונות פעילים כרגע:")
+    lines += [f"- {s['user']['username']}: {s['streak']} ניצחונות רצופים" for s in hot] or ["- אין כרגע רצף פעיל"]
+
+    lines.append("רצפי הניצחונות הארוכים ביותר מתמיד:")
+    lines += [
+        f"- {s['user']['username']}: {s['streak']} ({'פעיל כרגע' if s['active'] else 'בעבר'})"
+        for s in longest
+    ] or ["- אין נתונים"]
+
+    lines.append("היריבויות הכי חמות (הכי הרבה פעמים ששיחקו אחד מול השני, ראש בראש):")
+    lines += [
+        f"- {r['a']['username']} מול {r['b']['username']}: {r['matches']} משחקים ({r['wins_a']}-{r['wins_b']})"
+        for r in rivalries
+    ] or ["- אין נתונים"]
+
+    return "\n".join(lines)
+
+
 PLAYER_ASK_SYSTEM_PROMPT = (
     "אתה הבוט החצוף אבל האוהב של קהילת הפאדל 'Premium Padel'. אתה עונה בעברית, בטון "
     "הומוריסטי וציני-חברי עם קצת פלפל וציקצוקים - כמו חבר שמרים עליך אבל אוהב אותך. בלי "
     "פוגענות אמיתית. ענה בקצרה: 2-4 משפטים, לכל היותר שני פסקאות קצרות, אימוג'ים בצמצום. "
-    "התבסס אך ורק על נתוני השחקן/ית שמופיעים למטה - אל תמציא תוצאות, שמות או אירועים "
-    "שלא מוזכרים שם. אם השאלה לא נוגעת לפאדל או לשחקן/ית הזה, תגיד בקיצור שאתה פה רק "
-    "לרכל על שחקני הקהילה."
+    "למטה מופיע קונטקסט - או נתוני שחקן/ית ספציפי/ת, או תמונת מצב כללית של הקהילה (למשל "
+    "כשהשאלה כללית כמו 'את מי היית בוחר כשותף'). התבסס אך ורק על הנתונים שמופיעים שם - "
+    "אל תמציא תוצאות, שמות או אירועים שלא מוזכרים בהם; אם זו שאלה כללית, תן תשובה מבוססת "
+    "על המספרים (למשל מי הכי הרבה ניצחונות/אליפויות) ותסביר בקצרה למה. אם השאלה לא נוגעת "
+    "לפאדל או לקהילה בכלל, תגיד בקיצור שאתה פה רק לרכל על שחקני הקהילה."
 )
 
 
@@ -1820,16 +1857,18 @@ def players_ask():
             return redirect(url_for("players_ask"))
 
         matched_name, uid = match_player_name(question, build_player_directory())
-        if not uid:
-            error = "לא הצלחתי להבין על איזה שחקן/ית שאלתם - נסו לכתוב את השם המלא שלו/ה."
-        elif not ANTHROPIC_API_KEY:
+        if not ANTHROPIC_API_KEY:
             error = "הפיצ'ר הזה עדיין לא מופעל בשרת (חסר מפתח API) - דברו עם המנהל."
         else:
             try:
-                answer = call_anthropic(
-                    PLAYER_ASK_SYSTEM_PROMPT,
-                    f"השאלה: {question}\n\nנתוני השחקן/ית ({matched_name}):\n{build_player_stats_text(uid)}",
-                )
+                if uid:
+                    context = f"נתוני השחקן/ית ({matched_name}):\n{build_player_stats_text(uid)}"
+                else:
+                    context = (
+                        "לא זוהה שם שחקן/ית ספציפי בשאלה - הנה תמונת מצב כללית של הקהילה:\n"
+                        + build_league_overview_text()
+                    )
+                answer = call_anthropic(PLAYER_ASK_SYSTEM_PROMPT, f"השאלה: {question}\n\n{context}")
             except Exception:
                 error = "משהו התקלקל בדרך לקלוד. נסו שוב בעוד רגע."
 
