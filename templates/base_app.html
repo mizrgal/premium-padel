@@ -17,7 +17,7 @@
       <a href="{{ url_for('tournaments_list') }}">🏠 כל הטורנירים</a>
       <a href="{{ url_for('ofir_tournament') }}">🎖️ טורניר אופיר</a>
       <a href="{{ url_for('americano_predict') }}">🔮 מי ינצח?</a>
-      <a href="{{ url_for('players_ask') }}">🤖 שאל על שחקן</a>
+      <a href="{{ url_for('players_ask') }}">🤖 שאלת את הAI</a>
       {% if session.get('is_admin') %}
         <a href="{{ url_for('tournament_new') }}">+ טורניר חדש</a>
         <a href="{{ url_for('admin_users') }}">משתמשים</a>
