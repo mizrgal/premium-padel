@@ -28,7 +28,7 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 app.config["MAX_CONTENT_LENGTH"] = 85 * 1024 * 1024  # request cap - big enough for אופיר videos
 # (avatars/pair photos still self-limit to AVATAR_MAX_BYTES well under this)
 
-APP_VERSION = "1.24.2"  # bump on every change so it's visible which deploy is live
+APP_VERSION = "1.24.3"  # bump on every change so it's visible which deploy is live
 app.jinja_env.globals["APP_VERSION"] = APP_VERSION
 
 SUPABASE_URL   = os.environ.get("SUPABASE_URL", "")
@@ -1724,14 +1724,16 @@ def build_player_directory():
     return directory
 
 
-def match_player_name(question, directory, cutoff=0.75):
-    """Finds the known player name that best matches somewhere inside free-text `question`,
-    tolerating small typos (e.g. a swapped letter) via a fuzzy ratio over sliding windows of
-    consecutive words. Short candidates (under 3 chars, e.g. a stray "לי") are skipped since
-    they score misleadingly high against short names by pure chance. Returns (name, user_id)
-    or (None, None) if nothing scores above cutoff."""
+def match_player_names(question, directory, cutoff=0.75, max_matches=4):
+    """Finds every known player name that appears somewhere inside free-text `question`
+    (fuzzy-matched over sliding windows of consecutive words, to tolerate a small typo like
+    a swapped letter), so a comparison question ("X מול Y") picks up both players instead of
+    just one. Short candidates (under 3 chars, e.g. a stray "לי") are skipped since they score
+    misleadingly high against short names by pure chance. Greedily keeps the highest-scoring,
+    non-overlapping, distinct-name matches. Returns a list of (name, user_id) pairs, best
+    match first - empty if nothing scores above cutoff."""
     words = question.split()
-    best_name, best_ratio = None, 0.0
+    candidates = []
     for name in directory:
         window = len(name.split())
         for span in (window - 1, window, window + 1):
@@ -1742,11 +1744,20 @@ def match_player_name(question, directory, cutoff=0.75):
                 if len(candidate) < 3:
                     continue
                 ratio = difflib.SequenceMatcher(None, candidate, name).ratio()
-                if ratio > best_ratio:
-                    best_ratio, best_name = ratio, name
-    if best_name and best_ratio >= cutoff:
-        return best_name, directory[best_name]
-    return None, None
+                if ratio >= cutoff:
+                    candidates.append((ratio, i, i + span, name))
+    candidates.sort(key=lambda c: -c[0])
+
+    matches, used_names, occupied = [], set(), []
+    for ratio, start, end, name in candidates:
+        if name in used_names or any(start < oe and end > os for os, oe in occupied):
+            continue
+        matches.append((name, directory[name]))
+        used_names.add(name)
+        occupied.append((start, end))
+        if len(matches) >= max_matches:
+            break
+    return matches
 
 
 def build_player_stats_text(uid):
@@ -1834,11 +1845,13 @@ PLAYER_ASK_SYSTEM_PROMPT = (
     "אתה הבוט החצוף אבל האוהב של קהילת הפאדל 'Premium Padel'. אתה עונה בעברית, בטון "
     "הומוריסטי וציני-חברי עם קצת פלפל וציקצוקים - כמו חבר שמרים עליך אבל אוהב אותך. בלי "
     "פוגענות אמיתית. ענה בקצרה: 2-4 משפטים, לכל היותר שני פסקאות קצרות, אימוג'ים בצמצום. "
-    "למטה מופיע קונטקסט - או נתוני שחקן/ית ספציפי/ת, או תמונת מצב כללית של הקהילה (למשל "
-    "כשהשאלה כללית כמו 'את מי היית בוחר כשותף'). התבסס אך ורק על הנתונים שמופיעים שם - "
-    "אל תמציא תוצאות, שמות או אירועים שלא מוזכרים בהם; אם זו שאלה כללית, תן תשובה מבוססת "
-    "על המספרים (למשל מי הכי הרבה ניצחונות/אליפויות) ותסביר בקצרה למה. אם השאלה לא נוגעת "
-    "לפאדל או לקהילה בכלל, תגיד בקיצור שאתה פה רק לרכל על שחקני הקהילה."
+    "למטה מופיע קונטקסט - נתוני שחקן/ית אחד/ת, נתוני כמה שחקנים (אם זו שאלת השוואה כמו "
+    "'X מול Y'), או תמונת מצב כללית של הקהילה (למשל כשהשאלה כללית כמו 'את מי היית בוחר "
+    "כשותף'). התבסס אך ורק על הנתונים שמופיעים שם - אל תמציא תוצאות, שמות או אירועים שלא "
+    "מוזכרים בהם; אם ניתנו נתונים על כמה שחקנים, תענה בפועל על ההשוואה ביניהם. אם זו שאלה "
+    "כללית, תן תשובה מבוססת על המספרים (למשל מי הכי הרבה ניצחונות/אליפויות) ותסביר בקצרה "
+    "למה. אם השאלה לא נוגעת לפאדל או לקהילה בכלל, תגיד בקיצור שאתה פה רק לרכל על שחקני "
+    "הקהילה."
 )
 
 
@@ -1856,13 +1869,17 @@ def players_ask():
             flash("כתבו שאלה קודם 🙂", "error")
             return redirect(url_for("players_ask"))
 
-        matched_name, uid = match_player_name(question, build_player_directory())
+        matched_players = match_player_names(question, build_player_directory())
+        matched_name = " מול ".join(name for name, _ in matched_players) if matched_players else None
         if not ANTHROPIC_API_KEY:
             error = "הפיצ'ר הזה עדיין לא מופעל בשרת (חסר מפתח API) - דברו עם המנהל."
         else:
             try:
-                if uid:
-                    context = f"נתוני השחקן/ית ({matched_name}):\n{build_player_stats_text(uid)}"
+                if matched_players:
+                    context = "\n\n".join(
+                        f"נתוני השחקן/ית ({name}):\n{build_player_stats_text(uid)}"
+                        for name, uid in matched_players
+                    )
                 else:
                     context = (
                         "לא זוהה שם שחקן/ית ספציפי בשאלה - הנה תמונת מצב כללית של הקהילה:\n"
