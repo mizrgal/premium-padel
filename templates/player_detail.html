@@ -5,7 +5,7 @@
   <div class="player-header">
     {{ avatar(player, 72) }}
     <div>
-      <h1 style="margin:0;">{{ player.username }}</h1>
+      <h1 style="margin:0;">{{ player.username }}{% if player.username == 'משה וזאן' %} <span style="font-size:1.3em;">🏆🏆🏆</span>{% endif %}</h1>
       {% if stats.championships %}
         <div class="player-trophies" title="{{ stats.championships }} אליפויות">{{ '🏆' * stats.championships }}</div>
       {% endif %}
