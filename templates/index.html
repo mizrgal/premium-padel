@@ -2,6 +2,10 @@
 {% block title %}טורנירים – Premium Padel{% endblock %}
 {% block content %}
   <h1>טורנירים</h1>
+  <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:18px;">
+    <a href="{{ url_for('king_cross_vote') }}" class="btn btn-outline">👑 מלך הקרוס</a>
+    <a href="{{ url_for('americano') }}" class="btn btn-outline">🎾 אמריקנו</a>
+  </div>
   {% if not tournaments %}
     <p class="muted">אין עדיין טורנירים. {% if session.get('is_admin') %}<a href="{{ url_for('tournament_new') }}">צור/י טורניר ראשון</a>.{% endif %}</p>
   {% else %}

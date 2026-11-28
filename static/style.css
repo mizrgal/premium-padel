@@ -83,6 +83,8 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .btn-outline { background: #fff; color: var(--navy); border: 1.5px solid var(--navy); }
 .btn-outline:hover { background: var(--bg); }
 
+.ai-answer { border-right: 4px solid var(--gold); }
+
 .row-actions { text-align: left; white-space: nowrap; }
 .row-actions form { display: inline-block; margin: 0; vertical-align: middle; }
 .icon-btn {

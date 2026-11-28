@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Premium Padel - רישום ותפעול טורנירי פאדל"""
 
+import difflib
 import functools
 import json
 import os
@@ -27,12 +28,14 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 app.config["MAX_CONTENT_LENGTH"] = 85 * 1024 * 1024  # request cap - big enough for אופיר videos
 # (avatars/pair photos still self-limit to AVATAR_MAX_BYTES well under this)
 
-APP_VERSION = "1.23.1"  # bump on every change so it's visible which deploy is live
+APP_VERSION = "1.24.0"  # bump on every change so it's visible which deploy is live
 app.jinja_env.globals["APP_VERSION"] = APP_VERSION
 
 SUPABASE_URL   = os.environ.get("SUPABASE_URL", "")
 SERVICE_KEY    = os.environ.get("SUPABASE_SERVICE_KEY", "")
 ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "")
+ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
+ANTHROPIC_MODEL   = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-5-5")
 # non-admin users who may still re-draw a tournament's groups (before it starts)
 REDRAW_USERNAMES = {"חנן ממן"}
 # non-admin users who may also enter/edit match scores
@@ -250,6 +253,29 @@ def db_insert_many(table, rows):
     if not rows:
         return []
     return _supa("POST", f"/rest/v1/{table}", rows)
+
+
+def call_anthropic(system_prompt, user_message, max_tokens=500):
+    """Calls the Claude Messages API directly over HTTPS (no SDK dependency, same pattern
+    as the Supabase REST calls above). Raises on any failure - callers decide the fallback
+    message shown to the user."""
+    if not ANTHROPIC_API_KEY:
+        raise RuntimeError("ANTHROPIC_API_KEY not configured")
+    headers = {
+        "x-api-key": ANTHROPIC_API_KEY,
+        "anthropic-version": "2023-06-01",
+        "Content-Type": "application/json",
+    }
+    body = {
+        "model": ANTHROPIC_MODEL,
+        "max_tokens": max_tokens,
+        "system": system_prompt,
+        "messages": [{"role": "user", "content": user_message}],
+    }
+    result = _request("POST", "https://api.anthropic.com/v1/messages", body, headers)
+    return "".join(
+        block.get("text", "") for block in result.get("content", []) if block.get("type") == "text"
+    ).strip()
 
 
 def db_patch(table, filter_qs, updates):
@@ -1677,6 +1703,140 @@ def build_player_profile_data(user_id):
     # group game at the bottom), so a streak can be read straight off the list
     matches.sort(key=lambda m: m["order"], reverse=True)
     return matches, tournaments_summary
+
+
+def build_player_directory():
+    """Maps every known player display-name to a padel_users id, so a free-text question
+    can be resolved to a real player. Names come from padel_users.username (skipping
+    email-style usernames) and from the player1_name/player2_name actually typed into
+    padel_pairs, since the spelling used there occasionally differs from the account."""
+    directory = {}
+    for u in list_users():
+        name = (u.get("username") or "").strip()
+        if name and "@" not in name:
+            directory[name] = u["id"]
+    pairs = db_get("/rest/v1/padel_pairs?select=player1_id,player1_name,player2_id,player2_name")
+    for p in pairs:
+        for pid, pname in ((p.get("player1_id"), p.get("player1_name")), (p.get("player2_id"), p.get("player2_name"))):
+            pname = (pname or "").strip()
+            if pid and pname:
+                directory.setdefault(pname, pid)
+    return directory
+
+
+def match_player_name(question, directory, cutoff=0.75):
+    """Finds the known player name that best matches somewhere inside free-text `question`,
+    tolerating small typos (e.g. a swapped letter) via a fuzzy ratio over sliding windows of
+    consecutive words. Short candidates (under 3 chars, e.g. a stray "לי") are skipped since
+    they score misleadingly high against short names by pure chance. Returns (name, user_id)
+    or (None, None) if nothing scores above cutoff."""
+    words = question.split()
+    best_name, best_ratio = None, 0.0
+    for name in directory:
+        window = len(name.split())
+        for span in (window - 1, window, window + 1):
+            if span < 1:
+                continue
+            for i in range(0, max(1, len(words) - span + 1)):
+                candidate = " ".join(words[i:i + span])
+                if len(candidate) < 3:
+                    continue
+                ratio = difflib.SequenceMatcher(None, candidate, name).ratio()
+                if ratio > best_ratio:
+                    best_ratio, best_name = ratio, name
+    if best_name and best_ratio >= cutoff:
+        return best_name, directory[best_name]
+    return None, None
+
+
+def build_player_stats_text(uid):
+    """Flattens a player's full match history into a compact Hebrew text block, meant as
+    grounding context handed to the model - every number in it traces back to a real row
+    in padel_pairs/padel_matches, so the model has nothing to invent."""
+    user = get_user_by_id(uid)
+    if not user:
+        return None
+    matches, tournaments_summary = build_player_profile_data(uid)
+    played = len(matches)
+    wins = sum(1 for m in matches if m["won"])
+    championships = sum(1 for t in tournaments_summary if t["is_champion"])
+
+    by_partner = {}
+    for m in matches:
+        key = m["partner_name"] or "—"
+        stats = by_partner.setdefault(key, [0, 0])
+        stats[0] += 1
+        stats[1] += 1 if m["won"] else 0
+    partner_lines = [
+        f"- {name}: {w}/{p} ניצחונות ({round(w / p * 100)}%)"
+        for name, (p, w) in sorted(by_partner.items(), key=lambda kv: -kv[1][0])
+    ]
+
+    recent_lines = []
+    for m in matches[:12]:
+        opp = m["opponent"]
+        opp_name = f"{opp['player1_name']} / {opp['player2_name']}" if opp else "?"
+        result = "ניצחון" if m["won"] else "הפסד"
+        recent_lines.append(
+            f"- {m['tournament']['date']} ({m['tournament']['name']}), שותף/ה: {m['partner_name']}, "
+            f"מול {opp_name}, {m['my_score']}-{m['opp_score']} — {result}"
+        )
+
+    lines = [
+        f"שם השחקן/ית: {user['username']}",
+        f"סה״כ משחקים: {played}, ניצחונות: {wins}, הפסדים: {played - wins}, "
+        f"אחוז הצלחה: {round(wins / played * 100) if played else 0}%",
+        f"טורנירים ששיחק/ה בהם: {len(tournaments_summary)}, אליפויות: {championships}",
+        "פירוט לפי שותף/ה (ניצחונות/משחקים):",
+        *(partner_lines or ["- אין עדיין מספיק משחקים"]),
+        "המשחקים האחרונים (מהחדש לישן):",
+        *(recent_lines or ["- אין עדיין משחקים"]),
+    ]
+    return "\n".join(lines)
+
+
+PLAYER_ASK_SYSTEM_PROMPT = (
+    "אתה הבוט החצוף אבל האוהב של קהילת הפאדל 'Premium Padel'. אתה עונה בעברית, בטון "
+    "הומוריסטי וציני-חברי עם קצת פלפל וציקצוקים - כמו חבר שמרים עליך אבל אוהב אותך. בלי "
+    "פוגענות אמיתית. ענה בקצרה: 2-4 משפטים, לכל היותר שני פסקאות קצרות, אימוג'ים בצמצום. "
+    "התבסס אך ורק על נתוני השחקן/ית שמופיעים למטה - אל תמציא תוצאות, שמות או אירועים "
+    "שלא מוזכרים שם. אם השאלה לא נוגעת לפאדל או לשחקן/ית הזה, תגיד בקיצור שאתה פה רק "
+    "לרכל על שחקני הקהילה."
+)
+
+
+@app.route("/players/ask", methods=["GET", "POST"])
+@login_required
+def players_ask():
+    answer = None
+    question = ""
+    matched_name = None
+    error = None
+
+    if request.method == "POST":
+        question = request.form.get("question", "").strip()
+        if not question:
+            flash("כתבו שאלה קודם 🙂", "error")
+            return redirect(url_for("players_ask"))
+
+        matched_name, uid = match_player_name(question, build_player_directory())
+        if not uid:
+            error = "לא הצלחתי להבין על איזה שחקן/ית שאלתם - נסו לכתוב את השם המלא שלו/ה."
+        elif not ANTHROPIC_API_KEY:
+            error = "הפיצ'ר הזה עדיין לא מופעל בשרת (חסר מפתח API) - דברו עם המנהל."
+        else:
+            try:
+                answer = call_anthropic(
+                    PLAYER_ASK_SYSTEM_PROMPT,
+                    f"השאלה: {question}\n\nנתוני השחקן/ית ({matched_name}):\n{build_player_stats_text(uid)}",
+                )
+            except Exception:
+                error = "משהו התקלקל בדרך לקלוד. נסו שוב בעוד רגע."
+
+    return render_template(
+        "players_ask.html", question=question, answer=answer,
+        matched_name=matched_name, error=error,
+    )
 
 
 @app.route("/")

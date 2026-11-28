@@ -1,0 +1,25 @@
+{% extends "base_app.html" %}
+{% block title %}שאל על שחקן – Premium Padel{% endblock %}
+{% block content %}
+  <h1>🤖 שאל על שחקן/ית</h1>
+  <p class="hint" style="margin:10px 0 16px;">
+    כתבו שאלה על שחקן/ית מהקהילה (עם השם המלא שלו/ה) ותקבלו תשובה - עם קצת פלפל.
+    מבוסס רק על נתוני המשחקים האמיתיים באפליקציה.
+  </p>
+
+  <form method="POST" class="card" style="max-width:520px;">
+    <textarea name="question" placeholder="לדוגמה: ספר לי מה דעתך על אלי לוי" rows="3" required>{{ question }}</textarea>
+    <button type="submit" class="btn-gold btn-block">שאל/י</button>
+  </form>
+
+  {% if error %}
+    <p class="flash flash-error" style="max-width:520px; margin-top:16px;">{{ error }}</p>
+  {% endif %}
+
+  {% if answer %}
+    <div class="card ai-answer" style="max-width:520px; margin-top:16px;">
+      <p class="muted" style="margin-bottom:10px;">על {{ matched_name }}:</p>
+      <p style="white-space:pre-wrap; line-height:1.6; margin:0;">{{ answer }}</p>
+    </div>
+  {% endif %}
+{% endblock %}
