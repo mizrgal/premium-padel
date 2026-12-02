@@ -28,7 +28,7 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 app.config["MAX_CONTENT_LENGTH"] = 85 * 1024 * 1024  # request cap - big enough for אופיר videos
 # (avatars/pair photos still self-limit to AVATAR_MAX_BYTES well under this)
 
-APP_VERSION = "1.24.5"  # bump on every change so it's visible which deploy is live
+APP_VERSION = "1.24.6"  # bump on every change so it's visible which deploy is live
 app.jinja_env.globals["APP_VERSION"] = APP_VERSION
 
 SUPABASE_URL   = os.environ.get("SUPABASE_URL", "")
@@ -118,7 +118,7 @@ OFIR_TOURNAMENT_TIME_LABEL = "19:00"
 OFIR_TOURNAMENT_DATETIME_ISO = "2026-12-03T19:00:00+02:00"
 OFIR_TOURNAMENT_LOCATION = "פאדל גולף קיסריה"
 OFIR_TOURNAMENT_LEVEL = "רמה 4"
-OFIR_TOURNAMENT_PAIRS = 24
+OFIR_TOURNAMENT_PAIRS = 20
 OFIR_TOURNAMENT_PRIZES = [
     {"rank": "מקום ראשון", "icon": "🏆", "name": "גביע + זוג מחבטים", "css": "gold"},
     {"rank": "מקום שני", "icon": "🥈", "name": "פרס בחסות HEAD", "css": "silver"},
@@ -131,7 +131,7 @@ OFIR_TOURNAMENT_PERKS = [
     {"icon": "🍽️", "title": "כיבוד ושתייה", "desc": "כיבוד עשיר ושתייה קלה"},
     {"icon": "🎵", "title": "מוזיקה ואווירה", "desc": "מוזיקה ואווירה טובה"},
 ]
-OFIR_TOURNAMENT_GROUPS = 6  # 24 pairs / 6 houses = 4 pairs each
+OFIR_TOURNAMENT_GROUPS = 5  # 20 pairs / 5 houses = 4 pairs each
 
 
 def list_ofir_pairs():
