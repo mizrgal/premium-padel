@@ -59,8 +59,9 @@
   </div>
 
   <div class="card" style="max-width:420px; text-align:center;">
-    <p style="margin-bottom:12px;">{{ pairs_count }} זוגות, 6 בתים — עוקבים אחרי מי כבר נרשם ומשובץ.</p>
+    <p style="margin-bottom:12px;">{{ pairs_count }} זוגות, {{ groups_count }} בתים — עוקבים אחרי מי כבר נרשם ומשובץ.</p>
     <a href="{{ url_for('ofir_tournament_entry') }}" class="btn btn-gold btn-block">🏟️ כניסה לטורניר</a>
+    <a href="{{ url_for('ofir_winner_vote') }}" class="btn btn-outline btn-block" style="margin-top:10px;">🔮 מי ייקח את הטורניר?</a>
   </div>
 
   <script>

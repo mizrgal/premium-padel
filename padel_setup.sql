@@ -185,7 +185,7 @@ create table if not exists padel_americano_predict_meta (
 insert into padel_americano_predict_meta (id, revealed) values (1, false) on conflict (id) do nothing;
 
 -- one-off entry list + group (house) seeding board for אופיר עמרם's enlistment tournament
--- (24 pairs, 6 houses - see /ofir-tournament). Admin manually types in each pair's two player
+-- (20 pairs, 5 houses - see /ofir-tournament). Admin manually types in each pair's two player
 -- names and drags the pair into a house; group_number null means it's still in the
 -- unassigned pool. name is a legacy combined "player1 / player2" display string, kept so old
 -- rows still render while player1_name/player2_name get backfilled.
@@ -207,6 +207,25 @@ create table if not exists padel_ofir_videos (
   video_url text not null,
   created_at timestamptz default now()
 );
+
+-- "who will win the whole Ofir tournament" poll - same open-access, one-vote-per-name,
+-- admin-closes-to-reveal model as padel_king_cross_votes. pair_id references the pair
+-- picked to win overall (padel_ofir_pairs), not a specific house/bracket result, since the
+-- tournament itself is played live and not modeled match-by-match in the app.
+create table if not exists padel_ofir_winner_votes (
+  id uuid primary key default gen_random_uuid(),
+  voter_name text not null,
+  pair_id uuid not null references padel_ofir_pairs(id),
+  created_at timestamptz default now()
+);
+create unique index if not exists idx_ofir_winner_unique_voter
+  on padel_ofir_winner_votes (lower(voter_name));
+
+create table if not exists padel_ofir_winner_meta (
+  id int primary key default 1,
+  revealed boolean not null default false
+);
+insert into padel_ofir_winner_meta (id, revealed) values (1, false) on conflict (id) do nothing;
 
 do $$
 begin

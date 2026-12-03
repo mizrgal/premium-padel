@@ -1,0 +1,106 @@
+{% extends "base_app.html" %}
+{% block title %}מי ייקח את הטורניר – Premium Padel{% endblock %}
+{% block content %}
+  <h1>🔮 מי ייקח את {{ title }}?</h1>
+  <p class="muted" style="margin-top:-8px;">פאדל גולף קיסריה · 03.12.2026</p>
+
+  {% macro tally_rows(counts, pairs, total) %}
+    <div class="vote-tally" style="margin-bottom:6px;">
+      {% for p in pairs %}
+        {% set count = counts.get(p.id, 0) %}
+        {% set pct = (count / total * 100) if total else 0 %}
+        <div class="vote-tally-row">
+          <div class="vote-tally-label">{{ p.name }}</div>
+          <div class="vote-tally-bar-bg"><div class="vote-tally-bar" style="width:{{ pct }}%;"></div></div>
+          <div class="vote-tally-count">{{ count }} ({{ pct|round(0,'floor')|int }}%)</div>
+        </div>
+      {% endfor %}
+    </div>
+  {% endmacro %}
+
+  {% if admin_preview and total %}
+    <div class="about-card" style="padding:14px 20px; margin-bottom:18px; border-color: var(--gold);">
+      <p class="hint" style="margin:0 0 12px; font-weight:700;">
+        👁️ תצוגה מקדימה למנהל בלבד — ההצבעה עדיין פתוחה ואף אחד אחר לא רואה את זה. ({{ total }} הצבעות)
+      </p>
+      <div class="vote-summary-grid" style="margin-bottom:10px;">
+        <div class="vote-leader-card gold">
+          <div class="vote-leader-label">🏆 המנצח הגדול</div>
+          {% if leaders %}
+            {% if leaders|length > 1 %}
+              <div class="vote-leader-name muted" style="font-size:12px; font-weight:700; margin-bottom:2px;">תיקו:</div>
+            {% endif %}
+            <div class="vote-leader-name">
+              {% for item in leaders %}{{ item.pair.name }}{% if not loop.last %}<br>{% endif %}{% endfor %}
+            </div>
+            <div class="vote-leader-pct">{{ leaders[0].count }} קולות ({{ leaders[0].pct }}%){% if leaders|length > 1 %} כל אחד{% endif %}</div>
+          {% else %}
+            <div class="vote-leader-name muted">אין עדיין הצבעות</div>
+          {% endif %}
+        </div>
+      </div>
+      {% for g in range(1, groups_count + 1) %}
+        {% if pairs_by_group.get(g) %}
+          <p class="hint" style="margin:10px 0 2px; font-weight:700;">בית {{ g }}</p>
+          {{ tally_rows(counts, pairs_by_group[g], total) }}
+        {% endif %}
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  {% if state.revealed %}
+    <p class="hint" style="margin:10px 0 16px;">ההצבעה נסגרה. הנה התוצאות (ללא פרטי המצביעים):</p>
+    <div class="vote-summary-grid" style="margin-bottom:18px;">
+      <div class="vote-leader-card gold">
+        <div class="vote-leader-label">🏆 המנצח הגדול</div>
+        {% if leaders %}
+          {% if leaders|length > 1 %}
+            <div class="vote-leader-name muted" style="font-size:12px; font-weight:700; margin-bottom:2px;">תיקו:</div>
+          {% endif %}
+          <div class="vote-leader-name">
+            {% for item in leaders %}{{ item.pair.name }}{% if not loop.last %}<br>{% endif %}{% endfor %}
+          </div>
+          <div class="vote-leader-pct">{{ leaders[0].count }} קולות ({{ leaders[0].pct }}%){% if leaders|length > 1 %} כל אחד{% endif %}</div>
+        {% else %}
+          <div class="vote-leader-name muted">אין עדיין הצבעות</div>
+        {% endif %}
+      </div>
+    </div>
+    {% for g in range(1, groups_count + 1) %}
+      {% if pairs_by_group.get(g) %}
+        <h2 class="survey-question" style="margin-top:20px;">בית {{ g }}</h2>
+        {{ tally_rows(counts, pairs_by_group[g], total) }}
+      {% endif %}
+    {% endfor %}
+  {% else %}
+    <p class="hint" style="margin:10px 0 16px;">בחר/י את הזוג שלדעתך ינצח בטורניר כולו. כל אדם יכול להצביע פעם אחת (לפי השם) — הצבעה חוזרת עם אותו שם מעדכנת את הבחירה הקודמת.</p>
+    <form method="POST" class="vote-form" style="max-width:420px;">
+      <input type="text" name="voter_name" placeholder="השם המלא שלך" required minlength="2"
+             value="{{ my_name }}" style="margin-bottom:10px;">
+
+      {% for g in range(1, groups_count + 1) %}
+        {% if pairs_by_group.get(g) %}
+          <p class="hint" style="margin:14px 0 4px; font-weight:700;">בית {{ g }}</p>
+          {% for p in pairs_by_group[g] %}
+            <label class="vote-option">
+              <input type="radio" name="pair_id" value="{{ p.id }}"
+                     {% if my_vote and my_vote.pair_id == p.id %}checked{% endif %} required>
+              <span>{{ p.name }}</span>
+            </label>
+          {% endfor %}
+        {% endif %}
+      {% endfor %}
+
+      <button type="submit" class="btn-block btn-gold" style="margin-top:16px;">
+        {{ 'עדכן/י הצבעה' if my_vote else 'הצבע/י' }}
+      </button>
+    </form>
+
+    {% if session.get('is_admin') %}
+      <form method="POST" action="{{ url_for('close_ofir_winner_vote_route') }}" style="margin-top:20px;"
+            onsubmit="return confirm('לסגור את ההצבעה ולפרסם את התוצאות? אי אפשר להצביע יותר אחרי זה.');">
+        <button type="submit" class="btn btn-outline">🔒 סגור הצבעה ופרסם תוצאות</button>
+      </form>
+    {% endif %}
+  {% endif %}
+{% endblock %}

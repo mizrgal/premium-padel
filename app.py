@@ -28,7 +28,7 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 app.config["MAX_CONTENT_LENGTH"] = 85 * 1024 * 1024  # request cap - big enough for אופיר videos
 # (avatars/pair photos still self-limit to AVATAR_MAX_BYTES well under this)
 
-APP_VERSION = "1.24.6"  # bump on every change so it's visible which deploy is live
+APP_VERSION = "1.24.7"  # bump on every change so it's visible which deploy is live
 app.jinja_env.globals["APP_VERSION"] = APP_VERSION
 
 SUPABASE_URL   = os.environ.get("SUPABASE_URL", "")
@@ -197,6 +197,51 @@ def add_ofir_video(video_url):
 
 def delete_ofir_video(vid):
     _supa("DELETE", f"/rest/v1/padel_ofir_videos?id=eq.{vid}")
+
+
+def get_ofir_winner_state():
+    rows = db_get("/rest/v1/padel_ofir_winner_meta?id=eq.1&select=*")
+    return rows[0] if rows else {"id": 1, "revealed": False}
+
+
+def close_ofir_winner_vote():
+    db_patch("padel_ofir_winner_meta", "id=eq.1", {"revealed": True})
+
+
+def list_ofir_winner_votes():
+    return db_get("/rest/v1/padel_ofir_winner_votes?select=*")
+
+
+def get_ofir_winner_vote_by_name(voter_name):
+    normalized = voter_name.strip().lower()
+    for v in list_ofir_winner_votes():
+        if v["voter_name"].strip().lower() == normalized:
+            return v
+    return None
+
+
+def cast_ofir_winner_vote(voter_name, pair_id, existing_vote_id=None):
+    if existing_vote_id:
+        db_patch("padel_ofir_winner_votes", f"id=eq.{existing_vote_id}", {"pair_id": pair_id})
+    else:
+        db_insert("padel_ofir_winner_votes", {"voter_name": voter_name, "pair_id": pair_id})
+
+
+def build_ofir_winner_tally(votes, pairs_by_id):
+    """({pair_id: count}, total_votes, leaders) - leaders is every pair tied for the most
+    votes (usually one, a list means a tie), same shape as vote_leaders()."""
+    counts = {}
+    for v in votes:
+        counts[v["pair_id"]] = counts.get(v["pair_id"], 0) + 1
+    total = len(votes)
+    leaders = []
+    if counts:
+        top = max(counts.values())
+        leaders = [
+            {"pair": pairs_by_id[pid], "count": top, "pct": int(top / total * 100) if total else 0}
+            for pid, c in counts.items() if c == top and pid in pairs_by_id
+        ]
+    return counts, total, leaders
 
 
 AMERICANO_RIGHT = ["אמרי", "עידן כץ", "רביב", "טבקמן", "ניקו", "אופיר עמרם", "יובל צחובר", "יוחאי זיו", "יובל דיאז", "משה וזאן"]
@@ -2666,6 +2711,7 @@ def ofir_tournament():
         location=OFIR_TOURNAMENT_LOCATION,
         level=OFIR_TOURNAMENT_LEVEL,
         pairs_count=OFIR_TOURNAMENT_PAIRS,
+        groups_count=OFIR_TOURNAMENT_GROUPS,
         prizes=OFIR_TOURNAMENT_PRIZES,
         perks=OFIR_TOURNAMENT_PERKS,
     )
@@ -2812,6 +2858,64 @@ def assign_ofir_pair_route(pid):
             return redirect(url_for("ofir_tournament_entry"))
     assign_ofir_pair(pid, group_number)
     return redirect(url_for("ofir_tournament_entry"))
+
+
+@app.route("/ofir-tournament/winner-vote", methods=["GET", "POST"])
+def ofir_winner_vote():
+    """No login required, same model as the king-cross vote - a free-text name is the only
+    identity, one vote per person, editable until an admin closes it. Picks the pair expected
+    to win the whole tournament (not a per-house/bracket prediction)."""
+    state = get_ofir_winner_state()
+    cookie_key = "pp_ofir_winner_name"
+    my_name = unquote(request.cookies.get(cookie_key, ""))
+    my_vote = get_ofir_winner_vote_by_name(my_name) if my_name else None
+
+    pairs = list_ofir_pairs()
+    pairs_by_id = {p["id"]: p for p in pairs}
+    pairs_by_group = {}
+    for p in pairs:
+        if p["group_number"] is not None:
+            pairs_by_group.setdefault(p["group_number"], []).append(p)
+
+    if request.method == "POST":
+        if state.get("revealed"):
+            flash("ההצבעה סגורה", "error")
+            return redirect(url_for("ofir_winner_vote"))
+        voter_name = request.form.get("voter_name", "").strip()
+        if len(voter_name) < 2:
+            flash("יש להזין שם מלא", "error")
+            return redirect(url_for("ofir_winner_vote"))
+        pair_id = request.form.get("pair_id", "")
+        if pair_id not in pairs_by_id:
+            flash("יש לבחור זוג", "error")
+            return redirect(url_for("ofir_winner_vote"))
+
+        existing = my_vote or get_ofir_winner_vote_by_name(voter_name)
+        cast_ofir_winner_vote(voter_name, pair_id, existing_vote_id=existing["id"] if existing else None)
+        flash("ההצבעה נשמרה!", "success")
+        resp = redirect(url_for("ofir_winner_vote"))
+        resp.set_cookie(cookie_key, quote(voter_name), max_age=60 * 60 * 24 * 180)
+        return resp
+
+    admin_preview = session.get("is_admin") and not state.get("revealed")
+    counts, total, leaders = {}, 0, []
+    if state.get("revealed") or admin_preview:
+        counts, total, leaders = build_ofir_winner_tally(list_ofir_winner_votes(), pairs_by_id)
+
+    return render_template(
+        "ofir_winner_vote.html", title=OFIR_TOURNAMENT_TITLE, state=state,
+        my_name=my_name, my_vote=my_vote, pairs_by_group=pairs_by_group,
+        groups_count=OFIR_TOURNAMENT_GROUPS, counts=counts, total=total, leaders=leaders,
+        admin_preview=admin_preview,
+    )
+
+
+@app.route("/ofir-tournament/winner-vote/close", methods=["POST"])
+@admin_required
+def close_ofir_winner_vote_route():
+    close_ofir_winner_vote()
+    flash("ההצבעה נסגרה והתוצאות פורסמו", "success")
+    return redirect(url_for("ofir_winner_vote"))
 
 
 @app.route("/americano")
