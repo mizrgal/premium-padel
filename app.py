@@ -28,7 +28,7 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 app.config["MAX_CONTENT_LENGTH"] = 85 * 1024 * 1024  # request cap - big enough for אופיר videos
 # (avatars/pair photos still self-limit to AVATAR_MAX_BYTES well under this)
 
-APP_VERSION = "1.24.7"  # bump on every change so it's visible which deploy is live
+APP_VERSION = "1.24.8"  # bump on every change so it's visible which deploy is live
 app.jinja_env.globals["APP_VERSION"] = APP_VERSION
 
 SUPABASE_URL   = os.environ.get("SUPABASE_URL", "")
@@ -242,6 +242,14 @@ def build_ofir_winner_tally(votes, pairs_by_id):
             for pid, c in counts.items() if c == top and pid in pairs_by_id
         ]
     return counts, total, leaders
+
+
+def rank_ofir_winner_counts(counts, pairs_by_id):
+    """[(pair, count), ...] for pairs that got at least one vote, most-voted first - the
+    revealed/closed-vote results view (no voter names)."""
+    rows = [(pairs_by_id[pid], c) for pid, c in counts.items() if c > 0 and pid in pairs_by_id]
+    rows.sort(key=lambda row: -row[1])
+    return rows
 
 
 AMERICANO_RIGHT = ["אמרי", "עידן כץ", "רביב", "טבקמן", "ניקו", "אופיר עמרם", "יובל צחובר", "יוחאי זיו", "יובל דיאז", "משה וזאן"]
@@ -2898,15 +2906,18 @@ def ofir_winner_vote():
         return resp
 
     admin_preview = session.get("is_admin") and not state.get("revealed")
-    counts, total, leaders = {}, 0, []
+    counts, total, leaders, ranked = {}, 0, [], []
     if state.get("revealed") or admin_preview:
-        counts, total, leaders = build_ofir_winner_tally(list_ofir_winner_votes(), pairs_by_id)
+        votes = list_ofir_winner_votes()
+        counts, total, leaders = build_ofir_winner_tally(votes, pairs_by_id)
+        if state.get("revealed"):
+            ranked = rank_ofir_winner_counts(counts, pairs_by_id)
 
     return render_template(
         "ofir_winner_vote.html", title=OFIR_TOURNAMENT_TITLE, state=state,
         my_name=my_name, my_vote=my_vote, pairs_by_group=pairs_by_group,
         groups_count=OFIR_TOURNAMENT_GROUPS, counts=counts, total=total, leaders=leaders,
-        admin_preview=admin_preview,
+        ranked=ranked, admin_preview=admin_preview,
     )
 
 
