@@ -12,7 +12,7 @@ import time
 import urllib.error
 import urllib.request
 from urllib.parse import quote, unquote
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from flask import (Flask, flash, jsonify, redirect, render_template, request,
                     session, url_for)
@@ -25,11 +25,19 @@ app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "dev-secret-change-me")
 # trust Render's reverse proxy for scheme/host so url_for(_external=True) yields https://
 app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
+# keep users logged in for 90 days - a home-screen app on iPhone forgets a
+# browser-session cookie every time it is closed, which forced a re-login each launch
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=90)
 app.config["MAX_CONTENT_LENGTH"] = 85 * 1024 * 1024  # request cap - big enough for אופיר videos
 # (avatars/pair photos still self-limit to AVATAR_MAX_BYTES well under this)
 
-APP_VERSION = "1.24.8"  # bump on every change so it's visible which deploy is live
+APP_VERSION = "1.25.0"  # bump on every change so it's visible which deploy is live
 app.jinja_env.globals["APP_VERSION"] = APP_VERSION
+
+
+@app.before_request
+def _persistent_session():
+    session.permanent = True  # see PERMANENT_SESSION_LIFETIME above
 
 SUPABASE_URL   = os.environ.get("SUPABASE_URL", "")
 SERVICE_KEY    = os.environ.get("SUPABASE_SERVICE_KEY", "")
