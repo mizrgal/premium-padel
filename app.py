@@ -31,7 +31,7 @@ app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=90)
 app.config["MAX_CONTENT_LENGTH"] = 85 * 1024 * 1024  # request cap - big enough for אופיר videos
 # (avatars/pair photos still self-limit to AVATAR_MAX_BYTES well under this)
 
-APP_VERSION = "1.25.0"  # bump on every change so it's visible which deploy is live
+APP_VERSION = "1.25.1"  # bump on every change so it's visible which deploy is live
 app.jinja_env.globals["APP_VERSION"] = APP_VERSION
 
 
