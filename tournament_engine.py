@@ -27,11 +27,12 @@ def _circle_method_schedule(n):
 
 SIX_ROUND_ORDER, SIX_ROUNDS = _circle_method_schedule(6)
 EIGHT_ROUND_ORDER, EIGHT_ROUNDS = _circle_method_schedule(8)
+TEN_ROUND_ORDER, TEN_ROUNDS = _circle_method_schedule(10)
 
 # pairs_count -> default groups_count. 12 pairs is 4 groups of 3, 8 defaults to 2 groups of 4
 # (a single group of 8 is requested explicitly via run_draw's groups_count argument), everything
-# else divides evenly into groups of 4.
-GROUPS_COUNT_BY_PAIRS = {4: 1, 6: 1, 8: 2, 12: 4, 16: 4}
+# else divides evenly into groups of 4. 10 pairs is a single round-robin group of 10.
+GROUPS_COUNT_BY_PAIRS = {4: 1, 6: 1, 8: 2, 10: 1, 12: 4, 16: 4}
 
 
 def groups_count_for_pairs(pairs_count):
@@ -41,7 +42,7 @@ def groups_count_for_pairs(pairs_count):
 
 
 def round_robin_matches(pair_ids):
-    """3, 4, 6, or 8 pair ids -> (round_number, pair_a_id, pair_b_id) tuples for a full round
+    """3, 4, 6, 8, or 10 pair ids -> (round_number, pair_a_id, pair_b_id) tuples for a full round
     robin (every pair plays every other pair in the group exactly once)."""
     n = len(pair_ids)
     if n == 4:
@@ -52,8 +53,10 @@ def round_robin_matches(pair_ids):
         order, rounds = SIX_ROUND_ORDER, SIX_ROUNDS
     elif n == 8:
         order, rounds = EIGHT_ROUND_ORDER, EIGHT_ROUNDS
+    elif n == 10:
+        order, rounds = TEN_ROUND_ORDER, TEN_ROUNDS
     else:
-        raise ValueError("groups must have exactly 3, 4, 6, or 8 pairs")
+        raise ValueError("groups must have exactly 3, 4, 6, 8, or 10 pairs")
     return [
         (round_no, pair_ids[a], pair_ids[b])
         for (a, b), round_no in zip(order, rounds)

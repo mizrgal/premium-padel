@@ -17,7 +17,7 @@ create table if not exists padel_tournaments (
   name text not null,
   date date not null,
   level text not null,
-  pairs_count int not null check (pairs_count in (4, 6, 8, 12, 16)),
+  pairs_count int not null check (pairs_count in (4, 6, 8, 10, 12, 16)),
   groups_count int not null,
   game_target int not null check (game_target in (4, 6, 8)),
   price_per_player numeric(10,2),
@@ -234,6 +234,11 @@ begin
       add constraint winner_pair_fk foreign key (winner_pair_id) references padel_pairs(id);
   end if;
 end $$;
+
+-- pre-existing databases: allow 10-pair tournaments (single round-robin group of 10)
+alter table padel_tournaments drop constraint if exists padel_tournaments_pairs_count_check;
+alter table padel_tournaments
+  add constraint padel_tournaments_pairs_count_check check (pairs_count in (4, 6, 8, 10, 12, 16));
 
 -- pre-existing databases: add votes_revealed if it isn't there yet
 alter table padel_tournaments add column if not exists votes_revealed boolean not null default false;

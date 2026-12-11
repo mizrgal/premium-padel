@@ -31,7 +31,7 @@ app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=90)
 app.config["MAX_CONTENT_LENGTH"] = 85 * 1024 * 1024  # request cap - big enough for אופיר videos
 # (avatars/pair photos still self-limit to AVATAR_MAX_BYTES well under this)
 
-APP_VERSION = "1.25.1"  # bump on every change so it's visible which deploy is live
+APP_VERSION = "1.26.0"  # bump on every change so it's visible which deploy is live
 app.jinja_env.globals["APP_VERSION"] = APP_VERSION
 
 
@@ -2121,11 +2121,13 @@ def parse_price(raw):
 # round-robin groups of 8 with a crossed semifinal), so pairs_count alone can't tell them
 # apart - the engine already handles groups_count==2 generically (same crossover logic as
 # the 8-pairs/2-groups case, just with 8-pair round robins instead of 4-pair ones).
+# 10 pairs is a single round-robin group of 10 (9 rounds, 45 matches, no knockout).
 TOURNAMENT_FORMATS = {
     "4": (4, 1),
     "6": (6, 1),
     "8": (8, 2),
     "8-1": (8, 1),
+    "10": (10, 1),
     "12": (12, 4),
     "16": (16, 4),
     "16-2": (16, 2),
