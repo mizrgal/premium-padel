@@ -31,7 +31,7 @@ app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=90)
 app.config["MAX_CONTENT_LENGTH"] = 85 * 1024 * 1024  # request cap - big enough for אופיר videos
 # (avatars/pair photos still self-limit to AVATAR_MAX_BYTES well under this)
 
-APP_VERSION = "1.26.1"  # bump on every change so it's visible which deploy is live
+APP_VERSION = "1.27.0"  # bump on every change so it's visible which deploy is live
 app.jinja_env.globals["APP_VERSION"] = APP_VERSION
 
 
@@ -3401,6 +3401,110 @@ def submit_score(mid):
     recompute_stage = "group" if match["stage"] == "tiebreak" else match["stage"]
     recompute_from_stage(tournament, recompute_stage)
     return redirect(url_for("tournament_detail", tid=tournament["id"]))
+
+
+# ─── Voice score entry ──────────────────────────────────────────────────────
+VOICE_SCORE_SYSTEM_PROMPT = (
+    "You map a spoken padel result (Hebrew, transcribed by speech recognition, so names may be "
+    "slightly misspelled or misheard) onto one match from a numbered list. Each match lists "
+    "side A and side B with the two players of each pair. The speaker may name one or both "
+    "pairs, any subset of the players, in any order, and may say who won or who lost. The "
+    "score is usually said winners-first (e.g. 'X ניצחו 4:2 את Y' means X got 4, Y got 2), "
+    "but follow the sentence's meaning. Prefer matches that have no result yet. "
+    "Reply with JSON only, no prose: "
+    '{\"match\": <number or null>, \"score_a\": <int or null>, \"score_b\": <int or null>, '
+    '\"note\": \"<short Hebrew explanation, only when match is null or something is unclear>\"}. '
+    "score_a is side A's games and score_b is side B's games of the chosen match. Use null for "
+    "match if no listed match fits, or if two matches fit equally well."
+)
+
+
+def _voice_score_candidates(tournament, matches, pairs_by_id):
+    """Matches whose score can be entered or edited right now, unscored ones first."""
+    editable = editable_stages(tournament, matches)
+    cands = [
+        m for m in matches
+        if (m["stage"] in editable or (m["stage"] == "tiebreak" and "group" in editable))
+        and m["pair_a_id"] in pairs_by_id and m["pair_b_id"] in pairs_by_id
+    ]
+    cands.sort(key=lambda m: (m["winner_pair_id"] is not None, STAGE_SORT_ORDER.get(m["stage"], 99),
+                              m.get("group_number") or 0, m["match_index"], m.get("round_number") or 0))
+    return cands
+
+
+def _voice_match_label(m):
+    if m["stage"] == "group":
+        label = f"בית {m.get('group_number')}"
+    elif m["stage"] == "tiebreak":
+        label = f"שובר שוויון · בית {m.get('group_number')}"
+    else:
+        label = STAGE_LABELS.get(m["stage"], m["stage"])
+        rn = m.get("round_number")
+        if rn == 3:
+            label += " · משחק מכריע"
+        elif rn == 2:
+            label += " · משחק 2"
+    return label
+
+
+def _parse_json_reply(text):
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end == -1:
+        raise ValueError("no JSON in reply")
+    return json.loads(text[start:end + 1])
+
+
+@app.route("/tournaments/<tid>/voice-score", methods=["POST"])
+@admin_required
+def voice_score_parse(tid):
+    """Takes the transcribed sentence, asks Claude which open match it describes and with what
+    score, and returns that for the admin to confirm. Nothing is saved here - the confirm
+    button posts to the regular submit_score route, so all the usual validation applies."""
+    tournament = get_tournament(tid)
+    if not tournament or tournament["status"] != "in_progress":
+        return jsonify(ok=False, error="אפשר להקליט תוצאה רק בטורניר שכבר התחיל")
+    text = ((request.get_json(silent=True) or {}).get("text") or "").strip()
+    if not text:
+        return jsonify(ok=False, error="לא נקלט טקסט - נסו שוב")
+    if not ANTHROPIC_API_KEY:
+        return jsonify(ok=False, error="הפיצ'ר לא מופעל בשרת (חסר מפתח API)")
+
+    pairs_by_id = {p["id"]: p for p in list_pairs(tid)}
+    cands = _voice_score_candidates(tournament, list_matches(tid), pairs_by_id)
+    if not cands:
+        return jsonify(ok=False, error="אין כרגע משחקים פתוחים להזנת תוצאה")
+
+    lines = []
+    for i, m in enumerate(cands, 1):
+        a, b = pairs_by_id[m["pair_a_id"]], pairs_by_id[m["pair_b_id"]]
+        status = (f"already scored {m['score_a']}:{m['score_b']}" if m["winner_pair_id"] else "no result yet")
+        lines.append(f"{i}. [{_voice_match_label(m)}] A: {a['player1_name']} + {a['player2_name']} | "
+                     f"B: {b['player1_name']} + {b['player2_name']} | {status}")
+    try:
+        reply = call_anthropic(VOICE_SCORE_SYSTEM_PROMPT,
+                               "Matches:\n" + "\n".join(lines) + f"\n\nSpoken: {text}", max_tokens=300)
+        parsed = _parse_json_reply(reply)
+    except Exception:
+        return jsonify(ok=False, error="משהו התקלקל בדרך לקלוד. נסו שוב בעוד רגע.")
+
+    idx = parsed.get("match")
+    if not isinstance(idx, int) or not 1 <= idx <= len(cands):
+        return jsonify(ok=False, error=parsed.get("note") or "לא הצלחתי לזהות את המשחק - נסו לומר את שמות שני הזוגות")
+    m = cands[idx - 1]
+    a, b = pairs_by_id[m["pair_a_id"]], pairs_by_id[m["pair_b_id"]]
+    score_a, score_b = parsed.get("score_a"), parsed.get("score_b")
+    return jsonify(
+        ok=True,
+        match_id=m["id"],
+        action=url_for("submit_score", mid=m["id"]),
+        label=_voice_match_label(m),
+        pair_a=f"{a['player1_name']} / {a['player2_name']}",
+        pair_b=f"{b['player1_name']} / {b['player2_name']}",
+        score_a=score_a if isinstance(score_a, int) else None,
+        score_b=score_b if isinstance(score_b, int) else None,
+        existing=f"{m['score_a']} : {m['score_b']}" if m["winner_pair_id"] else None,
+        note=parsed.get("note") or "",
+    )
 
 
 @app.route("/matches/<mid>/videos", methods=["POST"])

@@ -199,6 +199,34 @@
     {% endif %}
 
     {% if tournament.status == 'in_progress' and session.get('is_admin') %}
+      <div class="card voice-score" id="voice-score" data-parse-url="{{ url_for('voice_score_parse', tid=tournament.id) }}">
+        <button type="button" class="btn-block btn-gold" id="vs-record">🎙️ הקלט תוצאה</button>
+        <div id="vs-input" hidden>
+          <p class="hint" id="vs-hint">דברו עכשיו, למשל: "גל ואלירן ניצחו 4:2 את רביב ויובל"</p>
+          <textarea id="vs-text" rows="2" placeholder="מה שתגידו יופיע כאן (אפשר גם להקליד)"></textarea>
+          <div class="vs-actions">
+            <button type="button" class="btn-gold" id="vs-find">חפש משחק</button>
+            <button type="button" class="btn-outline" id="vs-cancel">ביטול</button>
+          </div>
+        </div>
+        <p class="flash flash-error" id="vs-error" hidden></p>
+        <form method="POST" id="vs-confirm" hidden>
+          <p class="vs-label" id="vs-label"></p>
+          <div class="vs-match">
+            <div class="vs-side"><span id="vs-pair-a"></span><input type="number" name="score_a" id="vs-score-a" min="0" required></div>
+            <div class="vs-side"><span id="vs-pair-b"></span><input type="number" name="score_b" id="vs-score-b" min="0" required></div>
+          </div>
+          <p class="hint" id="vs-note"></p>
+          <p class="flash flash-info" id="vs-existing" hidden></p>
+          <div class="vs-actions">
+            <button type="submit" class="btn-gold">✅ אישור ושמירה</button>
+            <button type="button" class="btn-outline" id="vs-retry">🎙️ הקלטה מחדש</button>
+          </div>
+        </form>
+      </div>
+    {% endif %}
+
+    {% if tournament.status == 'in_progress' and session.get('is_admin') %}
       <details class="card" style="max-width:420px; margin-bottom:20px;">
         <summary style="font-weight:700; cursor:pointer;">🏁 סיום הטורניר עכשיו</summary>
         <form method="POST" action="{{ url_for('finish_tournament_early', tid=tournament.id) }}"
@@ -384,4 +412,7 @@
   {% endif %}
 
   <script src="{{ url_for('static', filename='pair-slots.js') }}"></script>
+  {% if tournament.status == 'in_progress' and session.get('is_admin') %}
+    <script src="{{ url_for('static', filename='voice-score.js') }}?v={{ APP_VERSION }}"></script>
+  {% endif %}
 {% endblock %}
