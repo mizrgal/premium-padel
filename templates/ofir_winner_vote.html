@@ -49,7 +49,7 @@
   {% endif %}
 
   {% if state.revealed %}
-    <p class="hint" style="margin:10px 0 16px;">ההצבעה נסגרה. הנה התוצאות (ללא פרטי המצביעים):</p>
+    <p class="hint" style="margin:10px 0 16px;">ההצבעה נסגרה. הנה התוצאות:</p>
     <div class="vote-summary-grid" style="margin-bottom:18px;">
       <div class="vote-leader-card gold">
         <div class="vote-leader-label">🏆 המנצח הגדול</div>
@@ -67,7 +67,19 @@
       </div>
     </div>
     {% if ranked %}
-      {{ tally_rows(counts, ranked|map(attribute=0)|list, total) }}
+      <div class="hbar-list" style="max-width:560px;">
+        {% set rmax = ranked[0][1]|length %}
+        {% for pair, voters in ranked %}
+          <div class="hbar-row">
+            <div class="hbar-header">
+              <span class="hbar-name">{{ pair.name }}</span>
+              <span class="hbar-count">{{ voters|length }}</span>
+            </div>
+            <div class="hbar-track"><div class="hbar-fill" style="width:{{ (voters|length / rmax * 100)|round(0,'ceil')|int }}%;"></div></div>
+            <div class="hbar-voters">{{ voters|join(', ') }}</div>
+          </div>
+        {% endfor %}
+      </div>
     {% else %}
       <p class="muted">אין עדיין הצבעות.</p>
     {% endif %}

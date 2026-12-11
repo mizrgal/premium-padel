@@ -31,7 +31,7 @@ app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=90)
 app.config["MAX_CONTENT_LENGTH"] = 85 * 1024 * 1024  # request cap - big enough for אופיר videos
 # (avatars/pair photos still self-limit to AVATAR_MAX_BYTES well under this)
 
-APP_VERSION = "1.26.0"  # bump on every change so it's visible which deploy is live
+APP_VERSION = "1.26.1"  # bump on every change so it's visible which deploy is live
 app.jinja_env.globals["APP_VERSION"] = APP_VERSION
 
 
@@ -252,11 +252,16 @@ def build_ofir_winner_tally(votes, pairs_by_id):
     return counts, total, leaders
 
 
-def rank_ofir_winner_counts(counts, pairs_by_id):
-    """[(pair, count), ...] for pairs that got at least one vote, most-voted first - the
-    revealed/closed-vote results view (no voter names)."""
-    rows = [(pairs_by_id[pid], c) for pid, c in counts.items() if c > 0 and pid in pairs_by_id]
-    rows.sort(key=lambda row: -row[1])
+def build_ofir_winner_breakdown(votes, pairs_by_id):
+    """[(pair, [voter_name, ...]), ...] for pairs that got at least one vote, most-voted
+    first - the revealed/closed-vote results view, same shape as king_cross's pick_breakdown."""
+    by_pair = {}
+    for v in votes:
+        pid = v["pair_id"]
+        if pid in pairs_by_id:
+            by_pair.setdefault(pid, []).append(v["voter_name"])
+    rows = [(pairs_by_id[pid], voters) for pid, voters in by_pair.items()]
+    rows.sort(key=lambda row: -len(row[1]))
     return rows
 
 
@@ -2921,7 +2926,7 @@ def ofir_winner_vote():
         votes = list_ofir_winner_votes()
         counts, total, leaders = build_ofir_winner_tally(votes, pairs_by_id)
         if state.get("revealed"):
-            ranked = rank_ofir_winner_counts(counts, pairs_by_id)
+            ranked = build_ofir_winner_breakdown(votes, pairs_by_id)
 
     return render_template(
         "ofir_winner_vote.html", title=OFIR_TOURNAMENT_TITLE, state=state,
