@@ -18,6 +18,12 @@
             <input type="number" name="score_b" min="0" value="{{ m.score_b }}" required>
             <button type="submit" class="btn-small">עדכן</button>
           </form>
+          {% if tournament.status == 'in_progress' %}
+            <form method="POST" action="{{ url_for('reset_score', mid=m.id) }}" class="score-form"
+                  onsubmit="return confirm('לאפס את התוצאה? המשחק יחזור להיות \'טרם שוחק\'.');">
+              <button type="submit" class="btn-small btn-outline">↩️ אפס תוצאה</button>
+            </form>
+          {% endif %}
         </details>
       {% endif %}
       {% if m.videos %}

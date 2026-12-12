@@ -31,7 +31,7 @@ app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=90)
 app.config["MAX_CONTENT_LENGTH"] = 85 * 1024 * 1024  # request cap - big enough for אופיר videos
 # (avatars/pair photos still self-limit to AVATAR_MAX_BYTES well under this)
 
-APP_VERSION = "1.27.0"  # bump on every change so it's visible which deploy is live
+APP_VERSION = "1.28.0"  # bump on every change so it's visible which deploy is live
 app.jinja_env.globals["APP_VERSION"] = APP_VERSION
 
 
@@ -3401,6 +3401,50 @@ def submit_score(mid):
     recompute_stage = "group" if match["stage"] == "tiebreak" else match["stage"]
     recompute_from_stage(tournament, recompute_stage)
     return redirect(url_for("tournament_detail", tid=tournament["id"]))
+
+
+@app.route("/matches/<mid>/reset", methods=["POST"])
+def reset_score(mid):
+    """Wipes a result entered by mistake: the match goes back to 'not played yet'. Same lock as
+    editing - only while nothing downstream has been played. If the admin had already advanced
+    to the next stage, its (still unplayed) matches are removed, since they were drawn from
+    results that no longer stand; the advance button comes back once the stage is complete."""
+    if not can_edit_scores():
+        return redirect(url_for("login_page"))
+    match = get_match(mid)
+    if not match:
+        return redirect(url_for("index"))
+    tournament = get_tournament(match["tournament_id"])
+    tid = tournament["id"]
+    if tournament["status"] != "in_progress":
+        flash("אפשר לאפס תוצאה רק בטורניר שעדיין רץ", "error")
+        return redirect(url_for("tournament_detail", tid=tid))
+
+    matches = list_matches(tid)
+    editable = editable_stages(tournament, matches)
+    stage = "group" if match["stage"] == "tiebreak" else match["stage"]
+    if stage not in editable:
+        flash("אי אפשר לאפס תוצאה זו - השלב הבא כבר שוחק", "error")
+        return redirect(url_for("tournament_detail", tid=tid))
+
+    body = {"score_a": None, "score_b": None, "winner_pair_id": None, "scored_at": None}
+    try:
+        db_patch("padel_matches", f"id=eq.{mid}", body)
+    except RuntimeError as e:
+        if "scored_at" not in str(e):
+            raise
+        body.pop("scored_at")
+        db_patch("padel_matches", f"id=eq.{mid}", body)
+
+    order = stage_order_for(tournament)
+    if stage in order and order.index(stage) + 1 < len(order):
+        next_stage = order[order.index(stage) + 1]
+        stale = [m for m in matches if m["stage"] == next_stage]
+        if stale and not any(m["winner_pair_id"] for m in stale):
+            delete_matches([m["id"] for m in stale])
+
+    flash("התוצאה אופסה - המשחק חזר להיות 'טרם שוחק'", "success")
+    return redirect(url_for("tournament_detail", tid=tid))
 
 
 # ─── Voice score entry ──────────────────────────────────────────────────────
