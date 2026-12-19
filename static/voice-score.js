@@ -1,9 +1,9 @@
-// "הקלט תוצאה" - admin says the result out loud, Claude finds the match, admin confirms.
+// "הקלט תוצאה" / "הקלד תוצאה" - admin says or types the result, Claude finds the match, admin confirms.
 (function () {
   const root = document.getElementById("voice-score");
   if (!root) return;
   const $ = (id) => document.getElementById(id);
-  const recordBtn = $("vs-record"), inputBox = $("vs-input"), text = $("vs-text"), hint = $("vs-hint");
+  const startRow = $("vs-start"), recordBtn = $("vs-record"), typeBtn = $("vs-type"), inputBox = $("vs-input"), text = $("vs-text"), hint = $("vs-hint");
   const findBtn = $("vs-find"), errorBox = $("vs-error"), form = $("vs-confirm");
 
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -15,7 +15,7 @@
   function reset() {
     stopListening();
     show(inputBox, false); show(form, false); setError("");
-    recordBtn.hidden = false;
+    startRow.hidden = false;
   }
 
   function stopListening() {
@@ -23,8 +23,16 @@
     if (rec) { rec.onend = null; try { rec.abort(); } catch (e) {} rec = null; }
   }
 
+  function startTyping(keepText) {
+    stopListening();
+    setError(""); show(form, false); show(inputBox, true); startRow.hidden = true;
+    if (!keepText) text.value = "";
+    hint.textContent = "הקלידו את התוצאה, למשל: \"גל ורביב ניצחו 4:1 את אלי וצחי\", ואז \"חפש משחק\".";
+    text.focus();
+  }
+
   function start() {
-    setError(""); show(form, false); show(inputBox, true);
+    setError(""); show(form, false); show(inputBox, true); startRow.hidden = true;
     text.value = "";
     if (!SR) {
       hint.textContent = "ההקלטה לא נתמכת בדפדפן הזה - הקלידו או השתמשו במיקרופון של המקלדת, ואז \"חפש משחק\".";
@@ -82,7 +90,7 @@
       ex.textContent = data.existing ? "⚠️ למשחק הזה כבר יש תוצאה (" + data.existing + ") - שמירה תעדכן אותה" : "";
       show(ex, !!data.existing);
       show(inputBox, false); show(form, true);
-      recordBtn.hidden = true;
+      startRow.hidden = true;
     } catch (e) {
       setError("משהו השתבש - נסו שוב");
     } finally {
@@ -96,7 +104,9 @@
   });
 
   recordBtn.addEventListener("click", start);
+  typeBtn.addEventListener("click", () => startTyping(false));
   findBtn.addEventListener("click", find);
   $("vs-cancel").addEventListener("click", reset);
-  $("vs-retry").addEventListener("click", () => { show(form, false); recordBtn.hidden = false; start(); });
+  // back to the text box with the sentence kept, to fix it and search again (or press record)
+  $("vs-retry").addEventListener("click", () => startTyping(true));
 })();

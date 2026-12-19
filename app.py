@@ -6,6 +6,7 @@ import functools
 import json
 import os
 import random
+import re
 import ssl
 import string
 import time
@@ -31,7 +32,7 @@ app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=90)
 app.config["MAX_CONTENT_LENGTH"] = 85 * 1024 * 1024  # request cap - big enough for אופיר videos
 # (avatars/pair photos still self-limit to AVATAR_MAX_BYTES well under this)
 
-APP_VERSION = "1.28.1"  # bump on every change so it's visible which deploy is live
+APP_VERSION = "1.29.0"  # bump on every change so it's visible which deploy is live
 app.jinja_env.globals["APP_VERSION"] = APP_VERSION
 
 
@@ -3449,18 +3450,75 @@ def reset_score(mid):
 
 # ─── Voice score entry ──────────────────────────────────────────────────────
 VOICE_SCORE_SYSTEM_PROMPT = (
-    "You map a spoken padel result (Hebrew, transcribed by speech recognition, so names may be "
-    "slightly misspelled or misheard) onto one match from a numbered list. Each match lists "
-    "side A and side B with the two players of each pair. The speaker may name one or both "
-    "pairs, any subset of the players, in any order, and may say who won or who lost. The "
-    "score is usually said winners-first (e.g. 'X ניצחו 4:2 את Y' means X got 4, Y got 2), "
-    "but follow the sentence's meaning. Prefer matches that have no result yet. "
+    "You map a padel result (Hebrew, spoken and transcribed by speech recognition or typed, so "
+    "names may be slightly misspelled or misheard) onto one match from a numbered list. Each match "
+    "lists side A and side B with the two players of each pair. The speaker may name one or both "
+    "pairs, any subset of the players, in any order, and may say who won or who lost. Prefer "
+    "matches that have no result yet. Decide which side WON from the sentence's meaning (e.g. "
+    "'X ניצחו 4:2 את Y' or 'Y הפסידו ל-X 2:4' both mean X won) - the side order in the list "
+    "has nothing to do with who won. "
     "Reply with JSON only, no prose: "
-    '{\"match\": <number or null>, \"score_a\": <int or null>, \"score_b\": <int or null>, '
+    '{\"match\": <number or null>, \"winner\": \"A\" or \"B\" or null, '
+    '\"winner_games\": <int or null>, \"loser_games\": <int or null>, '
     '\"note\": \"<short Hebrew explanation, only when match is null or something is unclear>\"}. '
-    "score_a is side A's games and score_b is side B's games of the chosen match. Use null for "
-    "match if no listed match fits, or if two matches fit equally well."
+    "winner_games is the winning pair's games and loser_games the losing pair's games. Use null "
+    "for match if no listed match fits, or if two matches fit equally well."
 )
+
+
+_WIN_WORDS = ("ניצח", "גבר")
+_LOSE_WORDS = ("הפסיד",)
+_NAME_PREFIXES = ("", "ו", "ל", "ול", "מ", "ומ", "ש")
+
+
+def _name_tokens(pair):
+    """First word of each player's name - what people actually say out loud."""
+    return {(n or "").split()[0] for n in (pair.get("player1_name"), pair.get("player2_name")) if (n or "").split()}
+
+
+def _voice_winner_from_text(text, pair_a, pair_b):
+    """Deterministic check of who won, for the plain sentence shapes 'X ניצחו ... את Y' and
+    'X הפסידו ... ל-Y': returns 'A', 'B' or None when the sentence isn't clear-cut (names not
+    heard exactly, a name shared by both sides, object-first wording...). Used to overrule the
+    model, so a result can never land on the wrong side because of the order the match is listed in."""
+    words = [w.strip(".,!?\"'״׳:;()") for w in re.split(r"[\s\-–־]+", text)]
+    names_a, names_b = _name_tokens(pair_a), _name_tokens(pair_b)
+    shared = names_a & names_b
+
+    def side_of(word):
+        hits = {side for side, names in (("A", names_a), ("B", names_b))
+                for n in names - shared for pre in _NAME_PREFIXES if word == pre + n}
+        return hits.pop() if len(hits) == 1 else None
+
+    verb_idx, verb_wins = None, None
+    for i, w in enumerate(words):
+        if any(v in w for v in _WIN_WORDS + _LOSE_WORDS):
+            if verb_idx is not None:
+                return None  # more than one verb - not a simple sentence
+            verb_idx, verb_wins = i, any(v in w for v in _WIN_WORDS)
+    if verb_idx is None or "את" in words[:verb_idx]:
+        return None
+    before = {side_of(w) for w in words[:verb_idx]} - {None}
+    after = {side_of(w) for w in words[verb_idx + 1:]} - {None}
+    # only the subject may be named ("גל ורביב ניצחו 4:1"); if the other side is named too it
+    # must be a different side
+    if len(before) != 1 or len(after) > 1 or before == after:
+        return None
+    subject = before.pop()
+    if verb_wins:
+        return subject
+    return "B" if subject == "A" else "A"
+
+
+def _voice_scores(parsed, text, pair_a, pair_b):
+    """Turns the model's winner/games answer into (score_a, score_b) for the match's own sides.
+    The winner always gets the higher number, whichever order the two numbers were said in."""
+    winner = _voice_winner_from_text(text, pair_a, pair_b) or parsed.get("winner")
+    wg, lg = parsed.get("winner_games"), parsed.get("loser_games")
+    if winner not in ("A", "B") or not isinstance(wg, int) or not isinstance(lg, int) or wg == lg:
+        return None, None
+    high, low = max(wg, lg), min(wg, lg)
+    return (high, low) if winner == "A" else (low, high)
 
 
 def _voice_score_candidates(tournament, matches, pairs_by_id):
@@ -3536,7 +3594,7 @@ def voice_score_parse(tid):
         return jsonify(ok=False, error=parsed.get("note") or "לא הצלחתי לזהות את המשחק - נסו לומר את שמות שני הזוגות")
     m = cands[idx - 1]
     a, b = pairs_by_id[m["pair_a_id"]], pairs_by_id[m["pair_b_id"]]
-    score_a, score_b = parsed.get("score_a"), parsed.get("score_b")
+    score_a, score_b = _voice_scores(parsed, text, a, b)
     return jsonify(
         ok=True,
         match_id=m["id"],
@@ -3544,8 +3602,8 @@ def voice_score_parse(tid):
         label=_voice_match_label(m),
         pair_a=f"{a['player1_name']} / {a['player2_name']}",
         pair_b=f"{b['player1_name']} / {b['player2_name']}",
-        score_a=score_a if isinstance(score_a, int) else None,
-        score_b=score_b if isinstance(score_b, int) else None,
+        score_a=score_a,
+        score_b=score_b,
         existing=f"{m['score_a']} : {m['score_b']}" if m["winner_pair_id"] else None,
         note=parsed.get("note") or "",
     )

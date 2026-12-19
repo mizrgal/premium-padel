@@ -857,3 +857,4 @@ a.stat-row:hover { background: var(--bg); }
 .voice-score .vs-side input { width: 64px; text-align: center; font-size: 20px; font-weight: 700; }
 .voice-score.listening #vs-record { animation: vs-pulse 1s infinite; }
 @keyframes vs-pulse { 50% { opacity: .6; } }
+.voice-score [hidden] { display: none !important; }

@@ -206,7 +206,10 @@
 
     {% if tournament.status == 'in_progress' and session.get('is_admin') %}
       <div class="card voice-score" id="voice-score" data-parse-url="{{ url_for('voice_score_parse', tid=tournament.id) }}">
-        <button type="button" class="btn-block btn-gold" id="vs-record">🎙️ הקלט תוצאה</button>
+        <div class="vs-actions" id="vs-start">
+          <button type="button" class="btn-gold" id="vs-record">🎙️ הקלט תוצאה</button>
+          <button type="button" class="btn-outline" id="vs-type">⌨️ הקלד תוצאה</button>
+        </div>
         <div id="vs-input" hidden>
           <p class="hint" id="vs-hint">דברו עכשיו, למשל: "גל ואלירן ניצחו 4:2 את רביב ויובל"</p>
           <textarea id="vs-text" rows="2" placeholder="מה שתגידו יופיע כאן (אפשר גם להקליד)"></textarea>
@@ -226,7 +229,7 @@
           <p class="flash flash-info" id="vs-existing" hidden></p>
           <div class="vs-actions">
             <button type="submit" class="btn-gold">✅ אישור ושמירה</button>
-            <button type="button" class="btn-outline" id="vs-retry">🎙️ הקלטה מחדש</button>
+            <button type="button" class="btn-outline" id="vs-retry">↩️ חזרה</button>
           </div>
         </form>
       </div>
