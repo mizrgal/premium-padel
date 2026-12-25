@@ -243,6 +243,11 @@ alter table padel_tournaments
 -- pre-existing databases: add votes_revealed if it isn't there yet
 alter table padel_tournaments add column if not exists votes_revealed boolean not null default false;
 
+-- 8-pair/2-group tournaments can optionally keep the two 3rd/4th-place pairs from each
+-- group playing each other (the "בית ניחומים") once the top two cross over to the
+-- semifinal, instead of being done for the day - see TOURNAMENT_FORMATS' "-cons" variant.
+alter table padel_tournaments add column if not exists has_consolation boolean not null default false;
+
 create index if not exists idx_padel_pairs_tournament on padel_pairs(tournament_id);
 create index if not exists idx_padel_matches_tournament on padel_matches(tournament_id);
 create index if not exists idx_padel_match_videos_match on padel_match_videos(match_id);

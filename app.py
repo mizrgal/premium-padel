@@ -32,7 +32,7 @@ app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=90)
 app.config["MAX_CONTENT_LENGTH"] = 85 * 1024 * 1024  # request cap - big enough for אופיר videos
 # (avatars/pair photos still self-limit to AVATAR_MAX_BYTES well under this)
 
-APP_VERSION = "1.29.0"  # bump on every change so it's visible which deploy is live
+APP_VERSION = "1.29.1"  # bump on every change so it's visible which deploy is live
 app.jinja_env.globals["APP_VERSION"] = APP_VERSION
 
 
@@ -481,13 +481,14 @@ def get_tournament(tid):
 
 
 def create_tournament(name, date, level, pairs_count, groups_count, game_target, created_by,
-                       price_per_player=None, about=None, manager=None, location=None):
+                       price_per_player=None, about=None, manager=None, location=None,
+                       has_consolation=False):
     return db_insert("padel_tournaments", {
         "name": name, "date": date, "level": level,
         "pairs_count": pairs_count, "groups_count": groups_count,
         "game_target": game_target, "status": "open", "created_by": created_by,
         "price_per_player": price_per_player, "about": about,
-        "manager": manager, "location": location,
+        "manager": manager, "location": location, "has_consolation": has_consolation,
     })
 
 
@@ -1102,6 +1103,10 @@ def editable_stages(tournament, matches):
         )
         if not downstream_played:
             editable.add(stage)
+    if tournament.get("has_consolation"):
+        # a leaf bracket alongside the real knockout stages - nothing is ever downstream of
+        # it, so (like the tournament's terminal stage above) it's always editable
+        editable.add("consolation")
     return editable
 
 
@@ -1213,24 +1218,55 @@ def _group_has_unresolved_ties(group_pair_ids, group_matches, stats, tiebreak_wi
     return False
 
 
+def _standings_by_group(tournament, pairs, group_stage_matches):
+    """{group_number: ranked_pair_ids} from the (possibly still in-progress) group stage."""
+    tiebreaks_by_group = _tiebreak_winners_by_group(tournament["id"])
+    standings_by_group = {}
+    for g in range(1, tournament["groups_count"] + 1):
+        group_pair_ids = [p["id"] for p in pairs if p["group_number"] == g]
+        group_matches = [m for m in group_stage_matches if m["group_number"] == g]
+        ranked_ids, _ = engine.compute_group_standings(
+            group_pair_ids, group_matches, tiebreaks_by_group.get(g))
+        standings_by_group[g] = ranked_ids
+    return standings_by_group
+
+
 def _next_stage_matches(tournament, from_stage, stage_matches, pairs):
     """Pure computation of what the next stage's matches should be, given `from_stage` is
     fully complete. Returns (next_stage_name_or_None, [match dicts without game_target/tournament_id])."""
     groups_count = tournament["groups_count"]
     if from_stage == "group":
-        tiebreaks_by_group = _tiebreak_winners_by_group(tournament["id"])
-        standings_by_group = {}
-        for g in range(1, groups_count + 1):
-            group_pair_ids = [p["id"] for p in pairs if p["group_number"] == g]
-            group_matches = [m for m in stage_matches if m["group_number"] == g]
-            ranked_ids, _ = engine.compute_group_standings(
-                group_pair_ids, group_matches, tiebreaks_by_group.get(g))
-            standings_by_group[g] = ranked_ids
+        standings_by_group = _standings_by_group(tournament, pairs, stage_matches)
         return engine.generate_next_stage(
             tournament["pairs_count"], groups_count, "group", standings_by_group=standings_by_group)
     winners = _stage_winners_in_order(stage_matches)
     return engine.generate_next_stage(
         tournament["pairs_count"], groups_count, from_stage, stage_winner_ids_in_order=winners)
+
+
+def _create_consolation_matches(tournament, pairs, group_stage_matches, game_target):
+    """Generate the consolation-group matches (3rd/4th of each group) right after the group
+    stage resolves, alongside the real semifinal - see TOURNAMENT_FORMATS' "-cons" variant."""
+    tid = tournament["id"]
+    standings_by_group = _standings_by_group(tournament, pairs, group_stage_matches)
+    pair_ids = engine.consolation_group_pair_ids(tournament["groups_count"], standings_by_group)
+    create_matches([
+        {**m, "tournament_id": tid, "game_target": game_target}
+        for m in engine.consolation_matches(pair_ids)
+    ])
+
+
+def _regenerate_consolation_if_safe(tournament, pairs, group_stage_matches):
+    """Mirrors recompute_from_stage's handling of the semifinal: if a group score is edited
+    after the consolation bracket was already generated, redraw it from the fresh standings -
+    but only while nothing in it has a real result yet (never discard an actual result)."""
+    tid = tournament["id"]
+    existing = [m for m in list_matches(tid) if m["stage"] == "consolation"]
+    if not existing or any(m["winner_pair_id"] is not None for m in existing):
+        return
+    game_target = existing[0]["game_target"]
+    delete_matches([m["id"] for m in existing])
+    _create_consolation_matches(tournament, pairs, group_stage_matches, game_target)
 
 
 def _expand_into_legs(next_matches, tid, next_stage, game_target, games_per_matchup):
@@ -1253,9 +1289,10 @@ def _advance_from_stage(tournament, from_stage, matches, game_target, games_per_
     pairs = list_pairs(tid)
     stage_matches = sorted([m for m in matches if m["stage"] == from_stage], key=lambda m: m["match_index"])
     next_stage, next_matches = _next_stage_matches(tournament, from_stage, stage_matches, pairs)
-    if next_stage is None:
-        return
-    create_matches(_expand_into_legs(next_matches, tid, next_stage, game_target, games_per_matchup))
+    if next_stage is not None:
+        create_matches(_expand_into_legs(next_matches, tid, next_stage, game_target, games_per_matchup))
+    if from_stage == "group" and tournament.get("has_consolation"):
+        _create_consolation_matches(tournament, pairs, stage_matches, game_target)
 
 
 def advance_to_next_stage(tournament, game_target, games_per_matchup=1):
@@ -1355,6 +1392,8 @@ def recompute_from_stage(tournament, edited_stage):
         return
 
     create_matches(_expand_into_legs(next_matches, tid, next_stage, game_target, games_per_matchup))
+    if edited_stage == "group" and tournament.get("has_consolation"):
+        _regenerate_consolation_if_safe(tournament, pairs, stage_matches)
 
 
 def suggested_early_winner(tournament, matches, pairs):
@@ -2122,21 +2161,25 @@ def parse_price(raw):
     return price, None
 
 
-# pairs_count select value -> (pairs_count, groups_count). 8 and 16 pairs each have two
-# layouts (8: 2 groups of 4, or a single round-robin group of 8; 16: 4 groups of 4, or 2
-# round-robin groups of 8 with a crossed semifinal), so pairs_count alone can't tell them
-# apart - the engine already handles groups_count==2 generically (same crossover logic as
-# the 8-pairs/2-groups case, just with 8-pair round robins instead of 4-pair ones).
+# pairs_count select value -> (pairs_count, groups_count, has_consolation). 8 and 16 pairs
+# each have two layouts (8: 2 groups of 4, or a single round-robin group of 8; 16: 4 groups
+# of 4, or 2 round-robin groups of 8 with a crossed semifinal), so pairs_count alone can't
+# tell them apart - the engine already handles groups_count==2 generically (same crossover
+# logic as the 8-pairs/2-groups case, just with 8-pair round robins instead of 4-pair ones).
 # 10 pairs is a single round-robin group of 10 (9 rounds, 45 matches, no knockout).
+# "8-cons" is the same 2-groups-of-4 layout as "8", but the two pairs that DON'T cross over
+# to the semifinal (3rd/4th of each group) keep playing each other in their own round-robin
+# "בית ניחומים" instead of being done for the day - see tournament_engine.consolation_matches.
 TOURNAMENT_FORMATS = {
-    "4": (4, 1),
-    "6": (6, 1),
-    "8": (8, 2),
-    "8-1": (8, 1),
-    "10": (10, 1),
-    "12": (12, 4),
-    "16": (16, 4),
-    "16-2": (16, 2),
+    "4": (4, 1, False),
+    "6": (6, 1, False),
+    "8": (8, 2, False),
+    "8-cons": (8, 2, True),
+    "8-1": (8, 1, False),
+    "10": (10, 1, False),
+    "12": (12, 4, False),
+    "16": (16, 4, False),
+    "16-2": (16, 2, False),
 }
 
 
@@ -2162,10 +2205,10 @@ def tournament_new():
         elif price_error:
             flash(price_error, "error")
         else:
-            pairs_count, groups_count = TOURNAMENT_FORMATS[format_key]
+            pairs_count, groups_count, has_consolation = TOURNAMENT_FORMATS[format_key]
             t = create_tournament(name, date, level, pairs_count, groups_count, int(game_target),
                                    session["user_id"], price_per_player=price, about=about,
-                                   manager=manager, location=location)
+                                   manager=manager, location=location, has_consolation=has_consolation)
             return redirect(url_for("tournament_detail", tid=t["id"]))
     return render_template("tournament_new.html")
 
@@ -2205,15 +2248,19 @@ def tournament_edit(tid):
             if game_target not in ("4", "6", "8"):
                 flash("יש לבחור משך משחק תקין", "error")
                 return render_template("tournament_edit.html", tournament=tournament)
-            pairs_count, groups_count = TOURNAMENT_FORMATS[format_key]
+            pairs_count, groups_count, has_consolation = TOURNAMENT_FORMATS[format_key]
             current_pairs = len(list_pairs(tid))
             if pairs_count < current_pairs:
                 flash(f"אי אפשר להקטין את כמות הזוגות מתחת ל-{current_pairs} (כבר רשומים)", "error")
                 return render_template("tournament_edit.html", tournament=tournament)
-            format_changed = (pairs_count != tournament["pairs_count"] or groups_count != tournament["groups_count"])
+            format_changed = (
+                pairs_count != tournament["pairs_count"] or groups_count != tournament["groups_count"]
+                or has_consolation != tournament.get("has_consolation", False)
+            )
             updates["pairs_count"] = pairs_count
             updates["groups_count"] = groups_count
             updates["game_target"] = int(game_target)
+            updates["has_consolation"] = has_consolation
             if tournament["status"] == "full" and format_changed:
                 # the existing group-stage draw no longer matches the new format - undo it
                 # and reopen registration for the added spots (maybe_run_draw below redraws
@@ -2411,6 +2458,20 @@ def tournament_detail(tid):
                 "unresolved_ties": unresolved_ties,
             }
 
+    consolation = None
+    if tournament.get("has_consolation"):
+        consolation_matches_all = [m for m in matches if m["stage"] == "consolation"]
+        if consolation_matches_all:
+            consolation_pair_ids = list({
+                pid for m in consolation_matches_all for pid in (m["pair_a_id"], m["pair_b_id"])
+            })
+            completed = [m for m in consolation_matches_all if m["winner_pair_id"]]
+            ranked_ids, stats = engine.compute_group_standings(consolation_pair_ids, completed)
+            consolation = {
+                "matches": sorted(consolation_matches_all, key=lambda m: (m["winner_pair_id"] is not None, m["match_index"])),
+                "standings": [{"pair": pairs_by_id[pid], **stats[pid]} for pid in ranked_ids],
+            }
+
     knockout_stages = []
     for stage in ("quarterfinal", "semifinal", "final"):
         stage_matches = [m for m in matches if m["stage"] == stage]
@@ -2468,6 +2529,7 @@ def tournament_detail(tid):
         already_in=already_in,
         spots_left=spots_left,
         groups=groups,
+        consolation=consolation,
         knockout_stages=knockout_stages,
         winner_pair=winner_pair,
         editable_stages=editable,
@@ -3443,6 +3505,10 @@ def reset_score(mid):
         stale = [m for m in matches if m["stage"] == next_stage]
         if stale and not any(m["winner_pair_id"] for m in stale):
             delete_matches([m["id"] for m in stale])
+    if stage == "group" and tournament.get("has_consolation"):
+        stale_consolation = [m for m in matches if m["stage"] == "consolation"]
+        if stale_consolation and not any(m["winner_pair_id"] for m in stale_consolation):
+            delete_matches([m["id"] for m in stale_consolation])
 
     flash("התוצאה אופסה - המשחק חזר להיות 'טרם שוחק'", "success")
     return redirect(url_for("tournament_detail", tid=tid))

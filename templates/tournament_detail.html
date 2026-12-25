@@ -330,6 +330,36 @@
       {% endfor %}
     {% endfor %}
 
+    {% if consolation %}
+      <div class="group-block">
+        <h2 class="group-heading">בית ניחומים (מקומות 3-4)
+          {% if consolation.matches and consolation.matches[0].game_target %}
+            <span class="muted" style="font-size:12px; font-weight:400;">(כל משחק עד {{ consolation.matches[0].game_target }})</span>
+          {% endif %}
+        </h2>
+        <div class="standings-card">
+          <div class="table-scroll">
+            <table class="standings-table">
+              <tr><th>#</th><th>זוג</th><th>נצחונות</th><th>הפסדים</th><th>הפרש משחקים</th></tr>
+              {% for row in consolation.standings %}
+                <tr>
+                  <td><span class="rank-badge rank-badge-{{ loop.index }}">{{ loop.index }}</span></td>
+                  <td class="pair-cell">{{ pair_name(row.pair) }}</td>
+                  <td>{{ row.wins }}</td>
+                  <td>{{ row.losses }}</td>
+                  <td>{{ '+' if row.games_won - row.games_lost >= 0 else '' }}{{ row.games_won - row.games_lost }} <span class="muted">({{ row.games_won }}:{{ row.games_lost }})</span></td>
+                </tr>
+              {% endfor %}
+            </table>
+          </div>
+          <p class="hint" style="margin-top:8px;">🥉 הזוגות שלא עלו לחצי הגמר ממשיכים לשחק ביניהם על המקום השלישי</p>
+        </div>
+        {% for m in consolation.matches %}
+          {{ match_row(m, 'מחזור ' ~ m.round_number) }}
+        {% endfor %}
+      </div>
+    {% endif %}
+
     <h2>שלב הבתים</h2>
     {% for g, data in groups.items() %}
       <div class="group-block">

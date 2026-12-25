@@ -85,6 +85,30 @@ def build_group_matches(group_assignments, groups_count):
     return matches
 
 
+def consolation_group_pair_ids(groups_count, standings_by_group):
+    """The non-qualifying pairs (rank 3 and 4) from every group - the "בית ניחומים" pool
+    that keeps playing its own round-robin once the top two from each group cross over to
+    the semifinal. Only defined for groups_count == 2 (two groups of 4, giving exactly 4
+    non-qualifiers for one more round-robin group)."""
+    if groups_count != 2:
+        raise ValueError("consolation bracket only supported for 2 groups of 4")
+    pair_ids = []
+    for g in range(1, groups_count + 1):
+        pair_ids.extend(standings_by_group[g][2:])
+    return pair_ids
+
+
+def consolation_matches(pair_ids):
+    """Round-robin matches for the consolation group (see consolation_group_pair_ids) -
+    same shape as a group-stage round robin, but its own 'consolation' stage so it's
+    scored and displayed independently from the real group stage."""
+    return [
+        {"stage": "consolation", "group_number": None, "round_number": round_no,
+         "match_index": idx, "pair_a_id": a, "pair_b_id": b}
+        for idx, (round_no, a, b) in enumerate(round_robin_matches(pair_ids))
+    ]
+
+
 def run_draw(pair_ids, groups_count=None):
     """Shuffle pairs, assign group numbers, generate all group-stage matches.
 
